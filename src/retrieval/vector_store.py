@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 class NCERTVectorStore:
     """ChromaDB-based vector store for NCERT textbooks with hybrid search and reranking"""
     
-    def __init__(self, persist_directory="data/vector_db", 
+    def __init__(self, persist_directory=None,
                  model_name="paraphrase-multilingual-mpnet-base-v2",
                  enable_hybrid=True,
                  enable_reranker=True,
@@ -30,6 +30,10 @@ class NCERTVectorStore:
             enable_reranker: Enable cross-encoder reranking
             enable_query_expansion: Enable query expansion
         """
+        if persist_directory is None:
+            import os
+            persist_directory = os.environ.get("VECTOR_DB_PATH", "data/vector_db")
+
         self.persist_directory = persist_directory
         Path(persist_directory).mkdir(exist_ok=True, parents=True)
         
@@ -211,22 +215,37 @@ class NCERTVectorStore:
                 expanded_query = self.query_expander.get_expanded_query_string(query, max_terms=2)
                 logger.debug(f"Expanded query: '{query}' -> '{expanded_query}'")
         
-        # 2. Get candidates (more than needed for reranking)
+        # 2. Retrieve both the student's wording and its locally expanded form.
+        # Keeping these as separate queries avoids diluting the original query's
+        # embedding with a long list of expansion terms.
         n_candidates = n_results * 4 if use_rerank else n_results
-        
-        # 3. Hybrid or Semantic Search
-        if use_hybrid and self.hybrid_searcher:
-            # Use hybrid search (BM25 + semantic with RRF)
-            search_results = self.hybrid_searcher.search(
-                expanded_query, 
-                n_results=n_candidates,
-                filters=filters
-            )
-            candidates = search_results.get('results', [])
-        else:
-            # Fall back to pure semantic search
-            search_results = self.search(expanded_query, n_results=n_candidates, filters=filters)
-            candidates = search_results.get('results', [])
+        query_variants = list(dict.fromkeys([query, expanded_query]))
+        candidates_by_id = {}
+        for variant in query_variants:
+            if use_hybrid and self.hybrid_searcher:
+                found = self.hybrid_searcher.search(
+                    variant, n_results=n_candidates, filters=filters
+                ).get('results', [])
+            else:
+                found = self.search(
+                    variant, n_results=n_candidates, filters=filters
+                ).get('results', [])
+            for rank, candidate in enumerate(found):
+                doc_id = candidate.get('id')
+                if doc_id not in candidates_by_id:
+                    candidate['_retrieval_rank'] = rank
+                    candidates_by_id[doc_id] = candidate
+
+        # Duplicate/overlapping ingestion artifacts otherwise occupy multiple
+        # result slots and provide no additional evidence to the generator.
+        candidates = []
+        seen_text = set()
+        for candidate in candidates_by_id.values():
+            normalized = " ".join(candidate.get('text', '').casefold().split())
+            if normalized and normalized in seen_text:
+                continue
+            seen_text.add(normalized)
+            candidates.append(candidate)
         
         # 4. Rerank (optional)
         if use_rerank and self.reranker and candidates:
@@ -237,6 +256,9 @@ class NCERTVectorStore:
             )
         else:
             candidates = candidates[:n_results]
+
+        for candidate in candidates:
+            candidate.pop('_retrieval_rank', None)
         
         return {
             'query': query,

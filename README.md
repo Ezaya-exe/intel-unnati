@@ -1,4 +1,4 @@
-# NCERT Doubt Solver 📚
+# NCERT Multilingual Doubt Solver 📚
 
 > **Intel Unnati Grand Challenge 2024–25** | AI-powered study companion for the NCERT curriculum
 
@@ -60,7 +60,12 @@ Create a `.env` file in the repo root:
 # Generation provider: "groq" (default) | "gemini" | "gguf"
 GENERATION_PROVIDER=groq
 GROQ_API_KEY=your_groq_key_here
-GROQ_MODEL=llama-3.1-8b-instant
+GROQ_MODEL=openai/gpt-oss-20b
+
+# Or use AIRouter
+# GENERATION_PROVIDER=airouter
+# AIROUTER_API_KEY=your_airouter_key_here
+# AIROUTER_MODEL=tencent/hy4-flash
 
 # Vector store
 VECTOR_DB_PATH=data/vector_db
@@ -242,9 +247,21 @@ POST /api/chat
 python evaluate.py                 # benchmark: latency, citation accuracy, coverage
 python eval_ragas.py               # RAGAS metrics on the full eval set
 python eval_ragas.py -n 5          # quick RAGAS test (5 questions)
+python eval_ragas.py -n 18 --stratified  # balanced sample across grade/subject groups
 python evaluate_production.py      # adversarial refusal + RAGAS harness
 python profile_latency.py          # per-question latency breakdown
 ```
+
+### Latest RAGAS Results
+
+Fresh evaluation run on **2026-11-20**, using 18 questions across 13 grade/subject combinations. Answers and judgments both used `tencent/hy4-flash` through AIRouter.
+
+| Metric | Score | Scored questions |
+|--------|------:|-----------------:|
+| Faithfulness | **0.9711** | 18/18 |
+| Answer relevancy | **0.7963** | 18/18 |
+
+The run is complete. These reference-free RAGAS scores depend on the selected judge model and evaluation questions; they are not a guarantee for every subject or grade. Per-question results and run configuration are in [`data/evaluation/ragas_scores_stratified.csv`](data/evaluation/ragas_scores_stratified.csv) and [`data/evaluation/ragas_summary_stratified.json`](data/evaluation/ragas_summary_stratified.json).
 
 ---
 
@@ -252,7 +269,7 @@ python profile_latency.py          # per-question latency breakdown
 
 | Layer | Technology |
 |-------|-----------|
-| **LLM (cloud)** | Groq — `llama-3.1-8b-instant` (default, via LangChain) |
+| **LLM (cloud)** | Groq is the default; AIRouter `tencent/hy4-flash` was used for this evaluation |
 | **LLM (local)** | Qwen3-4B GGUF (Q4_K_M) via llama-cpp-python |
 | **Embeddings** | `paraphrase-multilingual-mpnet-base-v2` |
 | **Vector DB** | ChromaDB |
@@ -288,8 +305,8 @@ python profile_latency.py          # per-question latency breakdown
                              ▼
                 ┌──────────────────────────┐
                 │  Context + Conversation  │
-                │  History → LLM (Groq /   │
-                │  Qwen GGUF) → stream     │
+                │  History → LLM (AIRouter /│
+                │  Groq / Qwen GGUF) → stream│
                 └────────────┬─────────────┘
                              ▼
                 ┌──────────────────────────┐
@@ -308,9 +325,13 @@ All settings live in `.env` (repo root) or `configs/pipeline_config.json`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GENERATION_PROVIDER` | `groq` | `groq` \| `gemini` \| `gguf` |
+| `GENERATION_PROVIDER` | `groq` | `groq` \| `airouter` \| `gguf` |
 | `GROQ_API_KEY` | — | Required for the Groq provider |
-| `GROQ_MODEL` | `llama-3.1-8b-instant` | Groq model id |
+| `GROQ_MODEL` | `openai/gpt-oss-20b` | Groq model id |
+| `AIROUTER_API_KEY` | — | Required for AIRouter generation and/or judging |
+| `AIROUTER_MODEL` | `tencent/hy4-flash` | AIRouter generation model id |
+| `RAGAS_JUDGE_PROVIDER` | generation provider | `groq` or `airouter` |
+| `RAGAS_JUDGE_MODEL` | provider default | Model used to judge RAGAS metrics |
 | `GGUF_MODEL_PATH` | `models/Qwen3-4B-Q4_K_M.gguf` | Local GGUF model path |
 | `N_GPU_LAYERS` / `N_CTX` | `35` / `4096` | llama.cpp GPU offload / context size |
 | `EMBEDDING_MODEL` | `paraphrase-multilingual-mpnet-base-v2` | Sentence-transformers model |
@@ -353,6 +374,12 @@ GENERATION_PROVIDER=gguf
 ```
 
 Requires WSL2 + NVIDIA GPU with CUDA 12.1+ (4 GB+ VRAM).
+
+---
+
+## 📜 License
+
+MIT — see [LICENSE](LICENSE).
 
 
 ---

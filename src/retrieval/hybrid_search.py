@@ -69,7 +69,8 @@ class BM25Index:
         if self.persist_path:
             self.save()
     
-    def search(self, query: str, n_results: int = 10) -> List[Dict[str, Any]]:
+    def search(self, query: str, n_results: int = 10,
+               filters: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """
         Search the BM25 index
         
@@ -90,18 +91,23 @@ class BM25Index:
         # Get BM25 scores
         scores = self.bm25.get_scores(query_tokens)
         
-        # Get top-n indices
-        top_indices = np.argsort(scores)[::-1][:n_results]
-        
         results = []
-        for idx in top_indices:
-            if scores[idx] > 0:  # Only include non-zero scores
-                results.append({
-                    'text': self.documents[idx],
-                    'id': self.doc_ids[idx],
-                    'metadata': self.doc_metadata[idx],
-                    'bm25_score': float(scores[idx])
-                })
+        # Filter before truncating so hybrid results obey the same grade and
+        # subject constraints as semantic retrieval.
+        for idx in np.argsort(scores)[::-1]:
+            if scores[idx] <= 0:
+                break
+            metadata = self.doc_metadata[idx]
+            if filters and any(metadata.get(key) != value for key, value in filters.items()):
+                continue
+            results.append({
+                'text': self.documents[idx],
+                'id': self.doc_ids[idx],
+                'metadata': metadata,
+                'bm25_score': float(scores[idx])
+            })
+            if len(results) >= n_results:
+                break
         
         return results
     
@@ -209,7 +215,7 @@ class HybridSearcher:
         n_candidates = n_results * 3
         
         # 1. BM25 Search
-        bm25_results = self.bm25_index.search(query, n_results=n_candidates)
+        bm25_results = self.bm25_index.search(query, n_results=n_candidates, filters=filters)
         bm25_ranking = [r['id'] for r in bm25_results]
         bm25_docs = {r['id']: r for r in bm25_results}
         

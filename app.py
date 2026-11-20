@@ -4,9 +4,11 @@ Premium UI with streaming responses, citations, and feedback
 """
 import gradio as gr
 import sys
-import uuid
 import time
 import traceback
+import os
+from collections import defaultdict, deque
+from threading import Lock
 from pathlib import Path
 
 # Add src to path
@@ -17,8 +19,37 @@ from core.feedback import save_feedback, get_feedback_stats
 
 # Global state
 solver = None
-session_id = str(uuid.uuid4())[:8]
-last_response = {}
+_request_times = defaultdict(deque)
+_rate_limit_lock = Lock()
+_rate_limit_count = 8
+_rate_limit_window_seconds = 60
+
+
+def check_demo_rate_limit(session_hash):
+    """Apply a small per-browser limit to protect the demo's hosted LLM quota."""
+    now = time.monotonic()
+    key = session_hash or "unknown-session"
+    cutoff = now - _rate_limit_window_seconds
+
+    with _rate_limit_lock:
+        timestamps = _request_times[key]
+        while timestamps and timestamps[0] <= cutoff:
+            timestamps.popleft()
+        if len(timestamps) >= _rate_limit_count:
+            retry_after = max(1, int(_rate_limit_window_seconds - (now - timestamps[0])))
+            return False, retry_after
+        timestamps.append(now)
+
+        # Keep the in-memory throttle bounded if many short-lived sessions visit.
+        if len(_request_times) > 5000:
+            stale_keys = [
+                session for session, events in _request_times.items()
+                if not events or events[-1] <= cutoff
+            ]
+            for session in stale_keys:
+                _request_times.pop(session, None)
+
+    return True, 0
 
 
 def initialize_app():
@@ -26,11 +57,36 @@ def initialize_app():
     global solver
     print("⏳ Initializing Backend...")
     try:
+        if not os.environ.get("GROQ_API_KEY"):
+            raise RuntimeError("GROQ_API_KEY is not configured")
+
+        vector_db_path = os.environ.get("VECTOR_DB_PATH", "data/vector_db")
+        vector_db_repo = os.environ.get("VECTOR_DB_REPO")
+        if vector_db_repo:
+            from huggingface_hub import snapshot_download
+
+            print(f"   - Downloading vector database from {vector_db_repo}...")
+            snapshot_download(
+                repo_id=vector_db_repo,
+                repo_type="dataset",
+                local_dir=vector_db_path,
+                token=os.environ.get("HF_TOKEN"),
+            )
+
         print("   - Loading Vector Database...")
-        solver = NCERTDoubtSolver(use_wsl_server=False)
+        solver = NCERTDoubtSolver(
+            use_wsl_server=False,
+            vector_db_path=vector_db_path,
+        )
+        chunk_count = solver.get_stats().get("total_chunks", 0)
+        if chunk_count < 1:
+            raise RuntimeError(
+                f"Vector database at {vector_db_path} has no indexed chunks"
+            )
         print("✅ Backend Initialized Successfully!")
         return True
     except Exception as e:
+        solver = None
         print(f"❌ Error initializing backend: {e}")
         traceback.print_exc()
         return False
@@ -76,25 +132,53 @@ def format_citations_html(citations):
     return html
 
 
-def chat(message, history, grade, subject):
+def chat(message, history, grade, subject, response_state, request: gr.Request):
     """Streaming chat handler."""
-    global last_response, solver
+    global solver
     history = history or []
+    response_state = response_state or {}
 
     if not message.strip():
-        yield "", history, "", "", gr.update(visible=False)
+        yield "", history, "", "", gr.update(visible=False), response_state
+        return
+
+    if len(message) > 1000:
+        yield "", history, "", "Question is too long (maximum 1,000 characters).", gr.update(visible=False), response_state
+        return
+
+    allowed, retry_after = check_demo_rate_limit(
+        getattr(request, "session_hash", None)
+    )
+    if not allowed:
+        history = history + [
+            {"role": "user", "content": message},
+            {
+                "role": "assistant",
+                "content": f"Demo limit reached. Please try again in about {retry_after} seconds.",
+            },
+        ]
+        yield "", history, "", "", gr.update(visible=False), response_state
         return
 
     if solver is None:
-        yield "", history, "", "⚠️ Backend not initialized", gr.update(visible=False)
+        yield "", history, "", "⚠️ Backend not initialized", gr.update(visible=False), response_state
         return
+
+    conversation_history = []
+    for index in range(0, len(history) - 1, 2):
+        user_turn, assistant_turn = history[index:index + 2]
+        if user_turn.get("role") == "user" and assistant_turn.get("role") == "assistant":
+            question = user_turn.get("content", "")
+            answer = assistant_turn.get("content", "")
+            if isinstance(question, str) and isinstance(answer, str):
+                conversation_history.append({"question": question, "answer": answer})
 
     # Append user message + placeholder assistant message
     history = history + [
         {"role": "user", "content": message},
         {"role": "assistant", "content": "▌"},
     ]
-    yield "", history, "", "", gr.update(visible=False)
+    yield "", history, "", "", gr.update(visible=False), response_state
 
     try:
         citations_html = ""
@@ -106,7 +190,8 @@ def chat(message, history, grade, subject):
             question=message,
             grade=int(grade) if grade else None,
             subject=subject if subject and subject != "All Subjects" else None,
-            n_context_chunks=5
+            n_context_chunks=5,
+            conversation_history=conversation_history[-2:],
         ):
             if event["type"] == "citations":
                 citations_html = format_citations_html(event["citations"])
@@ -114,7 +199,7 @@ def chat(message, history, grade, subject):
             elif event["type"] == "token":
                 final_answer += event["text"]
                 history[-1] = {"role": "assistant", "content": final_answer + " ▌"}
-                yield "", history, citations_html, meta_html, gr.update(visible=False)
+                yield "", history, citations_html, meta_html, gr.update(visible=False), response_state
 
             elif event["type"] == "done":
                 final_answer = event["answer"]
@@ -134,36 +219,35 @@ def chat(message, history, grade, subject):
                 </div>
                 """
 
-                last_response = {
+                response_state = {
                     'question': message,
                     'answer': final_answer,
                     'grade': grade,
                     'subject': subject,
                     'latency': latency
                 }
-                yield "", history, citations_html, meta_html, gr.update(visible=True)
+                yield "", history, citations_html, meta_html, gr.update(visible=True), response_state
 
     except Exception as e:
         print(f"Error during chat: {e}")
         traceback.print_exc()
         history[-1] = {"role": "assistant", "content": f"❌ Error: {str(e)}"}
-        yield "", history, "", "", gr.update(visible=False)
+        yield "", history, "", "", gr.update(visible=False), response_state
 
 
-def submit_feedback(is_helpful):
-    global last_response
-    if not last_response:
+def submit_feedback(is_helpful, response_state):
+    response_state = response_state or {}
+    if not response_state:
         return "❌ No response to rate yet"
 
     try:
         save_feedback(
-            question=last_response.get('question', ''),
-            answer=last_response.get('answer', ''),
+            question=response_state.get('question', ''),
+            answer=response_state.get('answer', ''),
             helpful=is_helpful,
-            session_id=session_id,
-            grade=int(last_response.get('grade')) if last_response.get('grade') else None,
-            subject=last_response.get('subject'),
-            latency_seconds=last_response.get('latency')
+            grade=int(response_state.get('grade')) if response_state.get('grade') else None,
+            subject=response_state.get('subject'),
+            latency_seconds=response_state.get('latency')
         )
         emoji = "👍" if is_helpful else "👎"
         return f"""<div class="feedback-toast {'success' if is_helpful else 'noted'}">{emoji} Thank you for your feedback!</div>"""
@@ -171,16 +255,12 @@ def submit_feedback(is_helpful):
         return f"""<div class="feedback-toast error">❌ Error saving feedback</div>"""
 
 
-def thumbs_up(): return submit_feedback(True)
-def thumbs_down(): return submit_feedback(False)
+def thumbs_up(response_state): return submit_feedback(True, response_state)
+def thumbs_down(response_state): return submit_feedback(False, response_state)
 
 
 def clear_chat():
-    global solver, last_response
-    if solver:
-        solver.clear_history()
-    last_response = {}
-    return [], "", "", gr.update(visible=False)
+    return [], "", "", gr.update(visible=False), {}
 
 
 def get_stats():
@@ -686,6 +766,7 @@ EXAMPLES = [
 
 # Build interface
 with gr.Blocks(title="NCERT Doubt Solver") as demo:
+    response_state = gr.State({})
 
     gr.HTML("""
         <div class="header-main">
@@ -706,6 +787,7 @@ with gr.Blocks(title="NCERT Doubt Solver") as demo:
             chatbot = gr.Chatbot(
                 label="",
                 height=500,
+                type="messages",
                 elem_classes=["chatbot-container"],
                 show_label=False
                 
@@ -718,6 +800,7 @@ with gr.Blocks(title="NCERT Doubt Solver") as demo:
                     scale=5,
                     lines=1,
                     max_lines=3,
+                    max_length=1000,
                     container=False,
                 )
                 send_btn = gr.Button(
@@ -810,17 +893,20 @@ with gr.Blocks(title="NCERT Doubt Solver") as demo:
     # Main handlers
     msg.submit(
         chat,
-        inputs=[msg, chatbot, grade, subject],
-        outputs=[msg, chatbot, citations_html, meta_display, feedback_row],
+        inputs=[msg, chatbot, grade, subject, response_state],
+        outputs=[msg, chatbot, citations_html, meta_display, feedback_row, response_state],
     )
     send_btn.click(
         chat,
-        inputs=[msg, chatbot, grade, subject],
-        outputs=[msg, chatbot, citations_html, meta_display, feedback_row],
+        inputs=[msg, chatbot, grade, subject, response_state],
+        outputs=[msg, chatbot, citations_html, meta_display, feedback_row, response_state],
     )
-    thumbs_up_btn.click(thumbs_up, outputs=[feedback_status])
-    thumbs_down_btn.click(thumbs_down, outputs=[feedback_status])
-    clear_btn.click(clear_chat, outputs=[chatbot, citations_html, meta_display, feedback_row])
+    thumbs_up_btn.click(thumbs_up, inputs=[response_state], outputs=[feedback_status])
+    thumbs_down_btn.click(thumbs_down, inputs=[response_state], outputs=[feedback_status])
+    clear_btn.click(
+        clear_chat,
+        outputs=[chatbot, citations_html, meta_display, feedback_row, response_state],
+    )
     refresh_stats_btn.click(get_stats, outputs=[stats_display])
 
 
@@ -830,10 +916,11 @@ if __name__ == "__main__":
     print("=" * 60 + "\n")
 
     if not initialize_app():
-        print("⚠️ Backend initialization failed. UI will still load.")
+        raise SystemExit("Backend initialization failed; refusing to start an empty demo.")
 
     print("\n🌐 Launching at http://localhost:7860\n")
 
+    demo.queue(default_concurrency_limit=2)
     demo.launch(
         server_name="0.0.0.0",
         server_port=7860,

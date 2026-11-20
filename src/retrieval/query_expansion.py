@@ -37,7 +37,11 @@ STATIC_EXPANSIONS = {
     "democracy": ["voting", "elections", "constitution", "rights", "government"],
     "french revolution": ["1789", "Bastille", "Napoleon", "liberty", "equality"],
     "world war": ["WWI", "WWII", "Treaty of Versailles", "Hitler", "allies"],
+    "mughal architecture": ["Mughal Empire", "Taj Mahal", "Red Fort", "Shah Jahan", "Fatehpur Sikri"],
     "india independence": ["1947", "freedom struggle", "Gandhi", "partition", "British rule"],
+    "partition": ["partition of India", "1947", "independence", "migration", "refugees", "Punjab", "Bengal"],
+    "frog": ["life cycle", "tadpole", "metamorphosis", "eggs", "adult frog"],
+    "forest": ["forests", "importance", "biodiversity", "wildlife", "soil conservation", "rainfall"],
     "constitution": ["fundamental rights", "directive principles", "preamble", "amendments"],
 }
 
@@ -92,7 +96,8 @@ class QueryExpander:
             if term in query_lower:
                 expansions.extend(related)
 
-        return list(set(expansions))
+        # Preserve static-map order so retrieval behavior is deterministic.
+        return list(dict.fromkeys(expansions))
 
     def _llm_expand(self, query: str) -> List[str]:
         """Use LLM to generate related terms"""
@@ -148,14 +153,15 @@ Related search terms:<|im_end|>
         """
         # Check cache
         cache_key = query.lower().strip()
-        if cache_key in self.cache:
-            return self.cache[cache_key][:max_terms]
+        cached_expansions = self.cache.get(cache_key, [])
 
-        expansions = []
-
-        # 1. Static expansions (fast)
+        # Recompute static terms even for cached queries. This lets additions
+        # to STATIC_EXPANSIONS take effect without deleting the user's cache.
         static = self._static_expand(query)
-        expansions.extend(static)
+        if cached_expansions and not static:
+            return cached_expansions[:max_terms]
+        expansions = list(static)
+        expansions.extend(cached_expansions)
 
         # 2. LLM expansions (if enabled and needed)
         if self.use_llm and len(expansions) < max_terms:

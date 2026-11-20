@@ -39,7 +39,7 @@ def calibrate():
     for q in IN_SCOPE_QUERIES:
         res = solver.vector_store.advanced_search(query=q, n_results=3, use_hybrid=True, use_rerank=True, use_expansion=True)
         chunks = res.get('results', [])
-        max_score = max([c.get('relevance_score', c.get('score', 0)) for c in chunks]) if chunks else 0
+        max_score = max([c.get('rerank_score', c.get('relevance_score', c.get('score', 0))) for c in chunks]) if chunks else 0
         in_scope_scores.append(max_score)
         print(f"[{max_score:.4f}] {q}")
         
@@ -47,7 +47,7 @@ def calibrate():
     for q in OUT_SCOPE_QUERIES:
         res = solver.vector_store.advanced_search(query=q, n_results=3, use_hybrid=True, use_rerank=True, use_expansion=True)
         chunks = res.get('results', [])
-        max_score = max([c.get('relevance_score', c.get('score', 0)) for c in chunks]) if chunks else 0
+        max_score = max([c.get('rerank_score', c.get('relevance_score', c.get('score', 0))) for c in chunks]) if chunks else 0
         out_scope_scores.append(max_score)
         print(f"[{max_score:.4f}] {q}")
         
