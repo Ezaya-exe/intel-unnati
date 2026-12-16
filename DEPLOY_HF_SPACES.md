@@ -2,8 +2,14 @@
 
 This setup is for a portfolio demo. It uses a CPU Space, downloads the prepared
 Chroma/BM25 index from a Hugging Face Dataset repository at startup, and calls
-Groq for answer generation. It is not configured as a production student
-service.
+Groq or AIRouter for answer generation. It is not configured as a production
+student service.
+
+**Plan requirement:** Hugging Face currently requires a PRO subscription for a
+personal account to create Gradio or Docker Spaces, including `cpu-basic`.
+The Dataset repository can remain private, but hosting the app there is not a
+free option for a personal account. Check current [Spaces plan requirements](https://huggingface.co/docs/hub/spaces-overview)
+before deploying.
 
 ## 1. Upload the prepared index
 
@@ -67,9 +73,12 @@ Add these settings in the Space's **Settings** page:
 | Name | Type | Value |
 | --- | --- | --- |
 | `VECTOR_DB_REPO` | Variable | `YOUR_HF_USERNAME/ncert-rag-index` |
-| `GENERATION_PROVIDER` | Variable | `groq` |
-| `GROQ_MODEL` | Variable | `openai/gpt-oss-20b` |
-| `GROQ_API_KEY` | Secret | Your Groq API key |
+| `GENERATION_PROVIDER` | Variable | `groq` or `airouter` |
+| `GROQ_MODEL` | Variable | `openai/gpt-oss-20b` (when using Groq) |
+| `GROQ_API_KEY` | Secret | Required when using Groq |
+| `AIROUTER_MODEL` | Variable | `tencent/hy4-flash` (when using AIRouter) |
+| `AIROUTER_BASE_URL` | Variable | `https://api.airouter.in/v1` (when using AIRouter) |
+| `AIROUTER_API_KEY` | Secret | Required when using AIRouter |
 
 If the Dataset repository is private, add `HF_TOKEN` as a **Secret** with read
 access to that Dataset. A public Dataset does not need `HF_TOKEN`.

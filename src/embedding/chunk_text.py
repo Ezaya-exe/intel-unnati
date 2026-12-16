@@ -1,13 +1,19 @@
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 import json
+import os
 from pathlib import Path
 import tiktoken
+from dotenv import load_dotenv
+
+load_dotenv()
 
 class NCERTChunker:
-    def __init__(self, chunk_size=512, chunk_overlap=128):
-        self.chunk_size = chunk_size
-        self.chunk_overlap = chunk_overlap
+    def __init__(self, chunk_size=None, chunk_overlap=None):
+        self.chunk_size = int(chunk_size if chunk_size is not None else os.environ.get("CHUNK_SIZE", "512"))
+        self.chunk_overlap = int(chunk_overlap if chunk_overlap is not None else os.environ.get("CHUNK_OVERLAP", "128"))
+        if self.chunk_size <= 0 or self.chunk_overlap < 0 or self.chunk_overlap >= self.chunk_size:
+            raise ValueError("chunk_size must be positive and chunk_overlap must be in [0, chunk_size).")
         
         # Initialize tokenizer
         self.encoding = tiktoken.get_encoding("cl100k_base")
@@ -36,39 +42,33 @@ class NCERTChunker:
         metadata = data['metadata']
         chunks = []
         
-        # Combine all pages
-        full_text = ""
-        page_mapping = {}
-        
+        # Split one physical page at a time. This prevents overlap from a
+        # neighboring page being mislabeled as a citation to the first page.
+        idx = 0
         for page in data['pages']:
-            page_start = len(full_text)
-            full_text += page['text'] + "\n\n"
-            page_end = len(full_text)
-            page_mapping[page['page_number']] = (page_start, page_end)
-        
-        # Create chunks
-        text_chunks = self.splitter.split_text(full_text)
-        
-        # Add metadata to each chunk
-        for idx, chunk_text in enumerate(text_chunks):
-            # Find which page this chunk belongs to
-            chunk_start = full_text.find(chunk_text)
-            page_num = self._find_page_number(chunk_start, page_mapping)
-            
-            chunk_data = {
-                "chunk_id": f"{metadata['grade']}_{metadata['subject']}_{metadata['language']}_chunk_{idx}",
-                "text": chunk_text,
-                "metadata": {
-                    "grade": metadata['grade'],
-                    "subject": metadata['subject'],
-                    "language": metadata['language'],
-                    "textbook": metadata['title'],
-                    "page_number": page_num,
-                    "chunk_index": idx
+            if page.get('review_required'):
+                continue
+            if not page.get('text', '').strip():
+                continue
+            for chunk_text in self.splitter.split_text(page['text']):
+                chunk_data = {
+                    "chunk_id": f"{metadata['grade']}_{metadata['subject']}_{metadata['language']}_{Path(metadata.get('source_file', metadata['title'])).stem}_p{page['page_number']}_chunk_{idx}",
+                    "text": chunk_text,
+                    "metadata": {
+                        "grade": metadata['grade'],
+                        "subject": metadata['subject'],
+                        "language": metadata['language'],
+                        "textbook": metadata['title'],
+                        "source_file": metadata.get('source_file', ''),
+                        "page_number": page['page_number'],
+                        "chunk_index": idx,
+                        "extraction_method": page.get('extraction_method', 'unknown'),
+                        "ocr_used": page.get('extraction_method') == 'tesseract_ocr',
+                    }
                 }
-            }
-            chunks.append(chunk_data)
-        
+                chunks.append(chunk_data)
+                idx += 1
+
         return chunks
     
     def _find_page_number(self, position, page_mapping):
@@ -79,7 +79,7 @@ class NCERTChunker:
         return 1  # Default to first page
 
 def main():
-    chunker = NCERTChunker(chunk_size=512, chunk_overlap=128)
+    chunker = NCERTChunker()
     
     ocr_dir = Path("data/processed/ocr_output")
     output_dir = Path("data/processed/chunks")

@@ -1,0 +1,17 @@
+services:
+  ncert-rag:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      PORT: "7860"
+      VECTOR_DB_PATH: /app/data/vector_db
+      HF_HOME: /app/data/huggingface
+    ports:
+      - "7860:7860"
+    volumes:
+      - ./data:/app/data
+    init: true
+    restart: unless-stopped

@@ -20,8 +20,8 @@ can be rescored without calling the RAG generator using
 
 ## Langfuse tracing
 
-Create a Langfuse project and set these environment variables (in `.env` for
-local use):
+Create a Langfuse project, create its API keys, and set these environment
+variables in `.env` for local use:
 
 ```env
 LANGFUSE_PUBLIC_KEY=pk-lf-...
@@ -30,10 +30,22 @@ LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
 
 Set `LANGFUSE_BASE_URL` to the endpoint for your Langfuse region or self-hosted
-instance. Restart the app after setting the variables. Groq LLM calls are
-recorded through the LangChain callback with model timing and token usage.
-Configure the matching Groq model's pricing in Langfuse to see estimated LLM
-costs. Retrieval appears as a `vector_retrieval` span with elapsed time, result
-count, and `database_cost: 0` because ChromaDB runs locally in this project.
+instance. Restart the app after setting the variables. Every `ask()` and
+`ask_stream()` call creates a parent `rag_request` trace. Retrieval appears as
+one or more nested `vector_retrieval` spans, including grade fallback searches.
+They include elapsed time, result count, backend, and zero database cost
+because ChromaDB runs locally. LLM calls use the LangChain callback for model
+timing and token usage when the provider includes usage in its response.
+
+Estimated LLM cost appears after you define pricing for the model in Langfuse
+Project Settings → Models. For AIRouter, add the exact model ID from
+`AIROUTER_MODEL` (currently `tencent/hy4-flash`) and its input/output token
+prices from AIRouter's pricing page. End-to-end latency and retrieval/source
+metrics appear on the parent RAG trace; token usage and estimated cost appear
+on its nested LLM generation. Langfuse needs token usage plus a matching model
+price to calculate cost. If AIRouter does not return usage, traces still show
+timing, but estimated cost will be unavailable until usage is ingested.
+
 When credentials are not set, tracing is disabled and the RAG app works
-without Langfuse.
+without Langfuse. The SDK is optional at runtime; install project dependencies
+to enable export.

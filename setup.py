@@ -4,6 +4,7 @@ Ensures all directories exist and dependencies are ready
 """
 
 import os
+import shutil
 from pathlib import Path
 import logging
 
@@ -138,8 +139,6 @@ def check_dependencies():
     logger.info("\nChecking dependencies...")
     
     dependencies = {
-        'paddleocr': 'PaddleOCR',
-        'cv2': 'OpenCV',
         'fitz': 'PyMuPDF',
         'chromadb': 'ChromaDB',
         'sentence_transformers': 'SentenceTransformers',
@@ -162,6 +161,19 @@ def check_dependencies():
         return False
     else:
         logger.info("\n✓ All dependencies installed")
+        tesseract_candidates = [
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+            / "Tesseract-OCR" / "tesseract.exe",
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+            / "Tesseract-OCR" / "tesseract.exe",
+        ]
+        if shutil.which("tesseract") or any(path.is_file() for path in tesseract_candidates):
+            logger.info("  ✓ Tesseract executable (scanned PDF OCR available)")
+        else:
+            logger.warning(
+                "  ! Tesseract is not on PATH; native-text PDFs work, "
+                "but scanned pages cannot be OCRed. See README setup instructions."
+            )
         return True
 
 

@@ -33,7 +33,7 @@ class NCERTPipeline:
         self.doubt_solver = None
         
     def step1_ocr_processing(self, pdf_dir="data/raw_pdfs", output_dir="data/processed/ocr_output"):
-        """Step 1: Extract text from PDFs using PaddleOCR"""
+        """Extract native PDF text and OCR scanned pages with Tesseract."""
         logger.info("="*80)
         logger.info("STEP 1: OCR PROCESSING")
         logger.info("="*80)
@@ -86,7 +86,7 @@ class NCERTPipeline:
         logger.info("STEP 2: TEXT CHUNKING")
         logger.info("="*80)
         
-        self.chunker = NCERTChunker(chunk_size=512, chunk_overlap=128)
+        self.chunker = NCERTChunker()
         
         ocr_path = Path(ocr_dir)
         output_path = Path(output_dir)

@@ -118,6 +118,7 @@ def run_pipeline(solver, entry):
         question=entry["question"],
         grade=entry.get("grade"),
         subject=entry.get("subject"),
+        language=entry.get("language"),
         n_context_chunks=5,
         include_retrieved_contexts=True,
     )
@@ -136,13 +137,19 @@ def main():
                         help="Number of questions to evaluate (default: all)")
     parser.add_argument("--stratified", action="store_true",
                         help="Round-robin across grade/subject groups and save separate stratified result files")
+    parser.add_argument("--ids", nargs="+", metavar="ID",
+                        help="Evaluate only these question IDs and save to focused result files")
     parser.add_argument("--score-existing", action="store_true",
                         help="Re-score saved answers from ragas_scores.csv without rerunning the RAG pipeline")
     parser.add_argument("--faithfulness-only", action="store_true",
                         help="Re-score faithfulness only and preserve any existing relevancy scores")
     args = parser.parse_args()
-    csv_path = RAGAS_CSV.with_name("ragas_scores_stratified.csv") if args.stratified else RAGAS_CSV
-    json_path = RAGAS_JSON.with_name("ragas_summary_stratified.json") if args.stratified else RAGAS_JSON
+    if args.ids:
+        csv_path = RAGAS_CSV.with_name("ragas_scores_focused.csv")
+        json_path = RAGAS_JSON.with_name("ragas_summary_focused.json")
+    else:
+        csv_path = RAGAS_CSV.with_name("ragas_scores_stratified.csv") if args.stratified else RAGAS_CSV
+        json_path = RAGAS_JSON.with_name("ragas_summary_stratified.json") if args.stratified else RAGAS_JSON
 
     print("=" * 70)
     print("RAGAS EVALUATION")
@@ -168,6 +175,13 @@ def main():
         print(f"Loaded {len(dataset)} saved answers for rescoring.\n")
     else:
         questions = load_dataset()
+        if args.ids:
+            requested_ids = set(args.ids)
+            questions = [entry for entry in questions if entry.get("id") in requested_ids]
+            found_ids = {entry.get("id") for entry in questions}
+            missing_ids = requested_ids - found_ids
+            if missing_ids:
+                raise ValueError(f"Unknown evaluation question IDs: {', '.join(sorted(missing_ids))}")
         if args.stratified:
             questions = select_stratified_questions(questions, args.num or len(questions))
             print("Grade/subject coverage:", sorted({(q.get("grade"), q.get("subject")) for q in questions}))

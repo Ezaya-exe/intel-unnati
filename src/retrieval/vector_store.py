@@ -6,7 +6,11 @@ import json
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import logging
+import os
 import torch
+from dotenv import load_dotenv
+
+load_dotenv()
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -17,9 +21,9 @@ class NCERTVectorStore:
     
     def __init__(self, persist_directory=None,
                  model_name="paraphrase-multilingual-mpnet-base-v2",
-                 enable_hybrid=True,
-                 enable_reranker=True,
-                 enable_query_expansion=True):
+                 enable_hybrid=None,
+                 enable_reranker=None,
+                 enable_query_expansion=None):
         """
         Initialize ChromaDB vector store with advanced search features
         
@@ -30,8 +34,17 @@ class NCERTVectorStore:
             enable_reranker: Enable cross-encoder reranking
             enable_query_expansion: Enable query expansion
         """
+        def env_flag(name, default=True):
+            value = os.environ.get(name)
+            if value is None:
+                return default
+            return value.strip().casefold() in {"1", "true", "yes", "on"}
+
+        enable_hybrid = env_flag("HYBRID_SEARCH", True) if enable_hybrid is None else enable_hybrid
+        enable_reranker = env_flag("RERANKING", True) if enable_reranker is None else enable_reranker
+        enable_query_expansion = env_flag("QUERY_EXPANSION", True) if enable_query_expansion is None else enable_query_expansion
+
         if persist_directory is None:
-            import os
             persist_directory = os.environ.get("VECTOR_DB_PATH", "data/vector_db")
 
         self.persist_directory = persist_directory
@@ -212,7 +225,7 @@ class NCERTVectorStore:
         if use_expansion and self.query_expander:
             expansions = self.query_expander.expand(query, max_terms=3)
             if expansions:
-                expanded_query = self.query_expander.get_expanded_query_string(query, max_terms=2)
+                expanded_query = self.query_expander.get_expanded_query_string(query, max_terms=3)
                 logger.debug(f"Expanded query: '{query}' -> '{expanded_query}'")
         
         # 2. Retrieve both the student's wording and its locally expanded form.
@@ -249,8 +262,12 @@ class NCERTVectorStore:
         
         # 4. Rerank (optional)
         if use_rerank and self.reranker and candidates:
+            rerank_query = (
+                self.query_expander.get_rerank_query(query, expanded_query)
+                if self.query_expander else query
+            )
             candidates = self.reranker.rerank(
-                query,  # Use original query for reranking
+                rerank_query,
                 candidates, 
                 top_k=n_results
             )
@@ -282,19 +299,21 @@ class NCERTVectorStore:
         """Get statistics about the collection"""
         count = self.collection.count()
         
-        # Sample some metadata to understand distribution
+        # Aggregate every metadata row. Sampling the first 100 made reports
+        # misleading because ingestion is ordered by grade and subject.
         if count > 0:
-            sample = self.collection.get(limit=min(100, count))
-            
             # Count by grade, subject, language
             grades = {}
             subjects = {}
             languages = {}
-            
-            for meta in sample['metadatas']:
-                grades[meta.get('grade')] = grades.get(meta.get('grade'), 0) + 1
-                subjects[meta.get('subject')] = subjects.get(meta.get('subject'), 0) + 1
-                languages[meta.get('language')] = languages.get(meta.get('language'), 0) + 1
+
+            page_size = 1000
+            for offset in range(0, count, page_size):
+                page = self.collection.get(limit=page_size, offset=offset)
+                for meta in page['metadatas']:
+                    grades[meta.get('grade')] = grades.get(meta.get('grade'), 0) + 1
+                    subjects[meta.get('subject')] = subjects.get(meta.get('subject'), 0) + 1
+                    languages[meta.get('language')] = languages.get(meta.get('language'), 0) + 1
             
             return {
                 'total_chunks': count,

@@ -1,4 +1,5 @@
-.git
+.git/
+.github/
 .env
 .env.*
 __pycache__/
@@ -7,13 +8,12 @@ __pycache__/
 *_output.txt
 profile_output.txt
 backup_before_english_only/
-data/raw_pdfs/
-data/processed/
-data/vector_db/
-data/chroma/
-data/*.db
-models/
+data/
+tmp/
 tests/
+frontend/
+.cache/
+models/
 *.gguf
 *.bin
 *.pkl

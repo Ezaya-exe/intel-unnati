@@ -11,7 +11,7 @@ app_port: 7860
 
 A Gradio demo that answers NCERT questions with retrieved textbook context and
 source citations. This portfolio demo uses a prepared Chroma/BM25 index and a
-Groq generation API key configured as a Space Secret.
+Groq or AIRouter generation API key configured as a Space Secret.
 
 The Space downloads its vector index at startup from the Dataset repository set
 in `VECTOR_DB_REPO`. It expects `chroma.sqlite3`, the Chroma collection files,

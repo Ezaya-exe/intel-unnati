@@ -57,8 +57,20 @@ def initialize_app():
     global solver
     print("⏳ Initializing Backend...")
     try:
-        if not os.environ.get("GROQ_API_KEY"):
-            raise RuntimeError("GROQ_API_KEY is not configured")
+        generation_provider = os.environ.get("GENERATION_PROVIDER", "groq").strip().lower()
+        required_keys = {
+            "groq": "GROQ_API_KEY",
+            "airouter": "AIROUTER_API_KEY",
+        }
+        if generation_provider not in required_keys:
+            raise RuntimeError(
+                "The hosted Gradio app supports GENERATION_PROVIDER=groq or airouter"
+            )
+        required_key = required_keys[generation_provider]
+        if not os.environ.get(required_key):
+            raise RuntimeError(
+                f"{required_key} is required when GENERATION_PROVIDER={generation_provider}"
+            )
 
         vector_db_path = os.environ.get("VECTOR_DB_PATH", "data/vector_db")
         vector_db_repo = os.environ.get("VECTOR_DB_REPO")
@@ -121,7 +133,7 @@ def format_citations_html(citations):
             <div class="citation-head">
                 <span class="citation-badge" style="background: {grade_color}">Grade {cite['grade']}</span>
                 <span class="citation-subject">{cite['subject']}</span>
-                {f'<span class="citation-page">Page {page}</span>' if page and page != 'N/A' else ''}
+                {f'<span class="citation-page">PDF p. {page}</span>' if page and page != 'N/A' else ''}
             </div>
             {f'<div class="citation-source">📄 {source_display}</div>' if source_display else ''}
             <div class="citation-text">{cite['text']}</div>
@@ -787,7 +799,6 @@ with gr.Blocks(title="NCERT Doubt Solver") as demo:
             chatbot = gr.Chatbot(
                 label="",
                 height=500,
-                type="messages",
                 elem_classes=["chatbot-container"],
                 show_label=False
                 
@@ -918,12 +929,13 @@ if __name__ == "__main__":
     if not initialize_app():
         raise SystemExit("Backend initialization failed; refusing to start an empty demo.")
 
-    print("\n🌐 Launching at http://localhost:7860\n")
+    port = int(os.environ.get("PORT", "7860"))
+    print(f"\n🌐 Launching at http://localhost:{port}\n")
 
     demo.queue(default_concurrency_limit=2)
     demo.launch(
         server_name="0.0.0.0",
-        server_port=7860,
+        server_port=port,
         share=False,
         show_error=True,
     )

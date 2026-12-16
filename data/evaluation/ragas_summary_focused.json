@@ -1,0 +1,12 @@
+{
+  "num_questions": 5,
+  "complete": true,
+  "generation_provider": "airouter",
+  "generation_model": "tencent/hy4-flash",
+  "judge_provider": "airouter",
+  "judge_model": "tencent/hy4-flash",
+  "faithfulness_scored": 5,
+  "faithfulness": 0.9818,
+  "answer_relevancy_scored": 5,
+  "answer_relevancy": 0.6286
+}

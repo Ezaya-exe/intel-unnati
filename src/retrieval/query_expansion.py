@@ -24,6 +24,7 @@ STATIC_EXPANSIONS = {
     "force": ["motion", "Newton", "friction", "gravity", "acceleration"],
     "atom": ["molecule", "electron", "proton", "neutron", "nucleus", "element"],
     "cell": ["nucleus", "cytoplasm", "membrane", "mitochondria", "organelle"],
+    "acid": ["hydrogen ions", "H+", "pH less than 7", "hydrochloric acid", "acetic acid", "litmus"],
 
     # Mathematics
     "pythagoras": ["pythagorean theorem", "right triangle", "hypotenuse", "a² + b² = c²"],
@@ -36,6 +37,9 @@ STATIC_EXPANSIONS = {
     # Social Science
     "democracy": ["voting", "elections", "constitution", "rights", "government"],
     "french revolution": ["1789", "Bastille", "Napoleon", "liberty", "equality"],
+    # Retrieve the bridge from the treaty's terms to Hitler's political rise.
+    # Keep this more specific key before the broad "world war" mapping below.
+    "treaty of versailles": ["Hitler", "national humiliation", "undo injustice", "restore dignity", "reparations"],
     "world war": ["WWI", "WWII", "Treaty of Versailles", "Hitler", "allies"],
     "mughal architecture": ["Mughal Empire", "Taj Mahal", "Red Fort", "Shah Jahan", "Fatehpur Sikri"],
     "india independence": ["1947", "freedom struggle", "Gandhi", "partition", "British rule"],
@@ -44,6 +48,16 @@ STATIC_EXPANSIONS = {
     "forest": ["forests", "importance", "biodiversity", "wildlife", "soil conservation", "rainfall"],
     "constitution": ["fundamental rights", "directive principles", "preamble", "amendments"],
 }
+
+# Use expansion terms in cross-encoder reranking only for this validated
+# multi-hop bridge query. For other topics, keep reranking anchored to the
+# student's original wording to avoid diluting intent with static synonyms.
+RERANK_WITH_EXPANSION_TRIGGERS = (
+    "treaty of versailles",
+    "mughal architecture",
+    "partition of india",
+    "what is an acid",
+)
 
 
 class QueryExpander:
@@ -196,6 +210,13 @@ Related search terms:<|im_end|>
         terms = self.expand(query, max_terms)
         if terms:
             return f"{query} {' '.join(terms)}"
+        return query
+
+    def get_rerank_query(self, query: str, expanded_query: str) -> str:
+        """Use expansion for reranking only on validated context-bridge queries."""
+        query_lower = query.casefold()
+        if any(trigger in query_lower for trigger in RERANK_WITH_EXPANSION_TRIGGERS):
+            return expanded_query
         return query
 
     def _save_cache(self):

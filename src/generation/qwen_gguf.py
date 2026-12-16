@@ -56,6 +56,7 @@ def load_model(model_path: str = None):
 def generate_answer_gguf(
     context: str, 
     question: str, 
+    language: str = "English",
     max_tokens: int = 1024
 ) -> Dict[str, Any]:
     """
@@ -72,7 +73,7 @@ def generate_answer_gguf(
         "You are a helpful NCERT tutor for Grade 5-10 students. "
         "Answer the question based ONLY on the provided context. "
         "If the answer is not in the context, say you don't know. "
-        "Explain simply and clearly for school students."
+        f"Explain simply and clearly for school students. Respond in {language}."
     )
     
     # Add /no_think to disable thinking mode for faster responses

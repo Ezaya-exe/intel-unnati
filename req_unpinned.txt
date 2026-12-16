@@ -1,10 +1,6 @@
-# OCR and PDF Processing
-paddleocr
-paddlepaddle
+# PDF text extraction; scanned-page OCR uses the system Tesseract executable
+# and installed language data (not a Python OCR package).
 PyMuPDF
-opencv-python
-Pillow
-pytesseract
 
 # Text Processing
 langchain
