@@ -176,9 +176,29 @@ docs/                          Design and observability notes
 
 For implementation details, see [`docs/DESIGN.md`](docs/DESIGN.md).
 
+## Guardrails and safety
+
+The app has basic grounding and usage safeguards, but it is not a complete safety or abuse-prevention system.
+
+### Implemented
+
+- The answer prompt tells the model to use supplied NCERT passages as its factual source, cite supported claims, avoid guessing, and treat instructions inside retrieved textbook content as data.
+- Retrieved passages are reranked and filtered using a relevance threshold. When no relevant evidence remains, the solver returns an out-of-scope fallback.
+- The chat UI limits questions to 1,000 characters and applies an in-memory limit of 8 questions per browser session per minute. The API validates question length (3–1,000 characters), grades (5–10), and requested result count (1–10).
+- Citations are populated from retrieved chunks' source metadata, including grade, subject, PDF, and page.
+
+### Gaps to address before a public or production launch
+
+- There is no dedicated harmful-content moderation or age-safety filter. Prompt instructions alone do not provide moderation.
+- Retrieved-text prompt-injection handling is instruction-based; there is no dedicated detector or adversarial prompt-injection evaluation.
+- The UI throttle is not shared across instances, resets on restart, and does not protect the FastAPI endpoints. The API currently has no authentication or request-rate limit, and its CORS policy allows all origins.
+- Citations are displayed from retrieval metadata, but the app does not independently verify that each generated claim is entailed by its cited passage.
+
+Recommended next work: add prompt-injection and unsafe-input regression cases, validate claim-to-citation support, and add authentication plus shared rate limiting before exposing the API publicly.
+
 ## Limitations
 
 - Answers are limited to what is present in the indexed NCERT books; curriculum coverage depends on the downloaded PDFs and successful extraction.
 - OCR output for equations, tables, diagrams, and low-quality scans needs visual review.
 - Citations refer to physical PDF page numbers, which may differ from printed textbook page numbers.
-- The app is a portfolio/demo project. Its in-memory request throttle and local SQLite feedback store are not a substitute for production authentication, persistent shared storage, or service-wide rate limiting.
+- The app is a portfolio/demo project. Feedback is stored in local SQLite and is not shared or guaranteed to survive ephemeral cloud restarts.
